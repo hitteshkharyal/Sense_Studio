@@ -27,3 +27,15 @@ Create a Web Service from this repository or use the Blueprint. It uses `backend
 
 ## Security warning
 No authentication or project ownership checks are implemented. Do not expose this demo to untrusted users or upload sensitive data. Before public multi-user use, add authentication, authorization, upload validation, rate limiting, tenant-isolated storage, background workers, monitoring and backups.
+
+## Expanded multimodal MVP
+
+Image, Audio and Pose now have dataset sample endpoints and baseline training/prediction:
+- Image uploads: JPG/PNG/WEBP converted to 32×32 grayscale pixel features.
+- Audio uploads: MFCC summary features extracted with librosa.
+- Pose: supply 99 (33×xyz) or 132 (33×4) landmark values from a pose detector.
+- Train using SVM, Random Forest or KNN; inspect per-class sample counts and test predictions.
+
+Authentication endpoints and a sign-in/register UI are also included: `POST /api/auth/register`, `POST /api/auth/login`, and `GET /api/auth/me`. Passwords are hashed with Argon2 and tokens use JWT.
+
+**Not production-complete yet:** image/audio baselines are not deep-learning transfer-learning models; pose capture is not yet integrated with live MediaPipe; project APIs do not yet enforce per-user ownership/authorization. Do not store sensitive data or use as a secure multi-tenant service until those controls are implemented. Configure `JWT_SECRET`, `ENVIRONMENT=production`, managed PostgreSQL, and persistent model storage on Render.
