@@ -24,9 +24,17 @@ engine=create_engine(DB,connect_args={"check_same_thread":False} if DB.startswit
 SessionLocal=sessionmaker(bind=engine,autoflush=False,expire_on_commit=False)
 STORE=Path(os.getenv("STORAGE_DIR","./storage")); MODELS=STORE/"models"; MODELS.mkdir(parents=True,exist_ok=True)
 class Base(DeclarativeBase): pass
+class User(Base):
+ __tablename__="users"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True)
+ email:Mapped[str]=mapped_column(String(255),unique=True,index=True)
+ name:Mapped[str]=mapped_column(String(120))
+ password_hash:Mapped[str]=mapped_column(String(512))
+ created_at:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
 class Project(Base):
  __tablename__="projects"
  id:Mapped[int]=mapped_column(Integer,primary_key=True,index=True)
+ owner_id:Mapped[int]=mapped_column(ForeignKey("users.id"),index=True,nullable=False)
  name:Mapped[str]=mapped_column(String(150))
  description:Mapped[str]=mapped_column(Text,default="")
  task_type:Mapped[str]=mapped_column(String(20))
@@ -57,7 +65,6 @@ class ModelRecord(Base):
  metrics:Mapped[dict]=mapped_column(JSON,default=dict)
  sample_count:Mapped[int]=mapped_column(Integer)
  created_at:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
-Base.metadata.create_all(engine)
 def db_session():
  db=SessionLocal()
  try: yield db
@@ -74,7 +81,13 @@ class SamplesIn(BaseModel):
 class TrainIn(BaseModel):
  algorithm:Literal["Logistic Regression","Naive Bayes","Linear SVM","Random Forest","KNN"]="Logistic Regression"
 class PredictIn(BaseModel): text:str=Field(min_length=1,max_length=10000)
-app=FastAPI(title="Sense Studio API",version="0.1.0")
+app=FastAPI(title="Sense Studio API",version="0.2.0")
+from .auth import router as auth_router, require_user
+app.include_router(auth_router)
+def owned_project(pid:int,db:Session,user:User):
+ p=db.get(Project,pid)
+ if not p or p.owner_id!=user.id: raise HTTPException(404,"Project not found")
+ return p
 origins=[x.strip() for x in os.getenv("CORS_ORIGINS","http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
 @app.get("/")
@@ -82,7 +95,7 @@ def root(): return {"name":"Sense Studio API","status":"ok","docs":"/docs"}
 @app.get("/health")
 def health(): return {"status":"healthy"}
 @app.get("/api/projects")
-def projects(db:Session=Depends(db_session)): return [out(p) for p in db.scalars(select(Project).order_by(Project.created_at.desc())).all()]
+def projects(db:Session=Depends(db_session),user:User=Depends(require_user)): return [out(p) for p in db.scalars(select(Project).where(Project.owner_id==user.id).order_by(Project.created_at.desc())).all()]
 @app.post("/api/projects",status_code=201)
 def create(payload:ProjectIn,db:Session=Depends(db_session)):
  p=Project(name=payload.name.strip(),description=payload.description.strip(),task_type=payload.task_type);db.add(p);db.commit();db.refresh(p);return out(p)
