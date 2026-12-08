@@ -110,3 +110,20 @@ def summary(pid:int,d:Session=Depends(getdb)):
  p=project(pid,d);rows=d.scalars(select(FeatureSample).where(FeatureSample.project_id==pid)).all();counts={}
  for r in rows: counts[r.label]=counts.get(r.label,0)+1
  return {"total":len(rows),"classes":counts,"modality":p.task_type}
+
+@router.post("/{pid}/predict-upload")
+async def predict_upload(pid:int,file:UploadFile=File(...),d:Session=Depends(getdb)):
+ p=project(pid,d)
+ if p.task_type not in ("image","audio"): raise HTTPException(400,"Upload prediction is available for image and audio projects")
+ raw=await file.read()
+ if len(raw)>15*1024*1024: raise HTTPException(413,"File exceeds 15 MB")
+ rows=d.scalars(select(FeatureModel).where(FeatureModel.project_id==pid).order_by(FeatureModel.id.desc())).first()
+ if not rows: raise HTTPException(404,"Train a model first")
+ if not Path(rows.artifact).exists(): raise HTTPException(410,"Model file missing")
+ if p.task_type=="image":
+  if file.content_type not in ("image/jpeg","image/png","image/webp"): raise HTTPException(415,"Use JPG, PNG or WEBP")
+  features=image_features(raw)
+ else: features=audio_features(raw)
+ model=joblib.load(rows.artifact);x=np.asarray(features,dtype=np.float32).reshape(1,-1)
+ pred=str(model.predict(x)[0])
+ return {"prediction":pred,"confidence":float(np.max(model.predict_proba(x)[0])),"model_id":rows.id}
