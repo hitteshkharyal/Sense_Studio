@@ -6,3 +6,11 @@ scikit-learn>=1.5,<2
 numpy>=1.26,<3
 joblib>=1.4,<2
 psycopg[binary]>=3.2,<4
+
+python-multipart>=0.0.9
+pillow>=10.4,<12
+librosa>=0.10.2,<1
+soundfile>=0.12,<1
+python-jose[cryptography]>=3.3,<4
+argon2-cffi>=23.1,<26
+pydantic[email]>=2.7,<3
