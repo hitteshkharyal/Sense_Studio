@@ -144,3 +144,8 @@ def predict(pid:int,payload:PredictIn,db:Session=Depends(db_session)):
 def models(pid:int,db:Session=Depends(db_session)):
  if not db.get(Project,pid): raise HTTPException(404,"Project not found")
  return [{"id":m.id,"algorithm":m.algorithm,"metrics":m.metrics,"samples":m.sample_count,"created_at":m.created_at.isoformat()} for m in db.scalars(select(ModelRecord).where(ModelRecord.project_id==pid).order_by(ModelRecord.created_at.desc())).all()]
+
+from .auth import router as auth_router
+from .multimodal import router as multimodal_router
+app.include_router(auth_router)
+app.include_router(multimodal_router)
