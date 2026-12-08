@@ -111,7 +111,7 @@ def add_samples(pid:int,payload:SamplesIn,db:Session=Depends(db_session)):
  if p.task_type!="nlp": raise HTTPException(400,"Text samples are supported for NLP projects only")
  label=payload.label.strip()
  if not any(c.name.casefold()==label.casefold() for c in p.classes): db.add(ProjectClass(project_id=pid,name=label))
- clean=[re.sub(r"\s+," ",x).strip() for x in payload.texts if x.strip()]
+ clean=[re.sub(r"\s+"," ",x).strip() for x in payload.texts if x.strip()]
  if not clean: raise HTTPException(400,"No non-empty examples")
  db.add_all([Sample(project_id=pid,label=label,text=x) for x in clean]);db.commit();return {"added":len(clean),"label":label}
 def classifier(name):
