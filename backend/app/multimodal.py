@@ -37,9 +37,9 @@ def getdb():
  d=SessionLocal()
  try: yield d
  finally: d.close()
-def project(pid,d):
+def project(pid,d,user):
  p=d.get(Project,pid)
- if not p: raise HTTPException(404,"Project not found")
+ if not p or p.owner_id!=user.id: raise HTTPException(404,"Project not found")
  return p
 def put(pid,label,kind,vector,d):
  d.add(FeatureSample(project_id=pid,label=label.strip(),modality=kind,vector=vector));d.commit()
@@ -72,7 +72,7 @@ class PoseSample(BaseModel):
  landmarks:list[float]=Field(min_length=99,max_length=132)
 @router.post("/{pid}/samples/pose")
 def pose_sample(pid:int,data:PoseSample,d:Session=Depends(getdb),user:User=Depends(require_user)):
- if project(pid,d).task_type!="pose": raise HTTPException(400,"Not a Pose Studio project")
+ if project(pid,d,user).task_type!="pose": raise HTTPException(400,"Not a Pose Studio project")
  if len(data.landmarks) not in (99,132) or not np.isfinite(data.landmarks).all(): raise HTTPException(400,"Expected 33 finite landmark points")
  return put(pid,data.label,"pose",data.landmarks,d)
 class TrainData(BaseModel):
