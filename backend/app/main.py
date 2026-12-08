@@ -97,30 +97,26 @@ def health(): return {"status":"healthy"}
 @app.get("/api/projects")
 def projects(db:Session=Depends(db_session),user:User=Depends(require_user)): return [out(p) for p in db.scalars(select(Project).where(Project.owner_id==user.id).order_by(Project.created_at.desc())).all()]
 @app.post("/api/projects",status_code=201)
-def create(payload:ProjectIn,db:Session=Depends(db_session)):
- p=Project(name=payload.name.strip(),description=payload.description.strip(),task_type=payload.task_type);db.add(p);db.commit();db.refresh(p);return out(p)
+def create(payload:ProjectIn,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ p=Project(owner_id=user.id,name=payload.name.strip(),description=payload.description.strip(),task_type=payload.task_type);db.add(p);db.commit();db.refresh(p);return out(p)
 @app.get("/api/projects/{pid}")
-def get_project(pid:int,db:Session=Depends(db_session)):
- p=db.get(Project,pid)
- if not p: raise HTTPException(404,"Project not found")
+def get_project(pid:int,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ p=owned_project(pid,db,user)
  return out(p)
 @app.delete("/api/projects/{pid}")
-def delete(pid:int,db:Session=Depends(db_session)):
- p=db.get(Project,pid)
- if not p: raise HTTPException(404,"Project not found")
+def delete(pid:int,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ p=owned_project(pid,db,user)
  for m in db.scalars(select(ModelRecord).where(ModelRecord.project_id==pid)).all(): Path(m.artifact).unlink(missing_ok=True)
  db.delete(p);db.commit();return {"deleted":True}
 @app.post("/api/projects/{pid}/classes",status_code=201)
-def add_class(pid:int,payload:ClassIn,db:Session=Depends(db_session)):
- p=db.get(Project,pid)
- if not p: raise HTTPException(404,"Project not found")
+def add_class(pid:int,payload:ClassIn,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ p=owned_project(pid,db,user)
  name=payload.name.strip()
  if any(c.name.casefold()==name.casefold() for c in p.classes): raise HTTPException(409,"Class already exists")
  c=ProjectClass(project_id=pid,name=name);db.add(c);db.commit();db.refresh(c);return {"id":c.id,"name":c.name}
 @app.post("/api/projects/{pid}/samples/bulk",status_code=201)
-def add_samples(pid:int,payload:SamplesIn,db:Session=Depends(db_session)):
- p=db.get(Project,pid)
- if not p: raise HTTPException(404,"Project not found")
+def add_samples(pid:int,payload:SamplesIn,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ p=owned_project(pid,db,user)
  if p.task_type!="nlp": raise HTTPException(400,"Text samples are supported for NLP projects only")
  label=payload.label.strip()
  if not any(c.name.casefold()==label.casefold() for c in p.classes): db.add(ProjectClass(project_id=pid,name=label))
@@ -130,9 +126,8 @@ def add_samples(pid:int,payload:SamplesIn,db:Session=Depends(db_session)):
 def classifier(name):
  return {"Logistic Regression":LogisticRegression(max_iter=1000,class_weight="balanced"),"Naive Bayes":MultinomialNB(),"Linear SVM":LinearSVC(class_weight="balanced"),"Random Forest":RandomForestClassifier(n_estimators=160,class_weight="balanced",random_state=42),"KNN":KNeighborsClassifier(n_neighbors=3)}[name]
 @app.post("/api/projects/{pid}/train")
-def train(pid:int,payload:TrainIn,db:Session=Depends(db_session)):
- p=db.get(Project,pid)
- if not p: raise HTTPException(404,"Project not found")
+def train(pid:int,payload:TrainIn,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ p=owned_project(pid,db,user)
  if p.task_type!="nlp": raise HTTPException(400,"NLP training is implemented in this MVP; other modality trainers are planned.")
  rows=db.scalars(select(Sample).where(Sample.project_id==pid)).all(); texts=[r.text for r in rows]; labels=[r.label for r in rows]; unique=set(labels)
  if len(unique)<2: raise HTTPException(400,"Add examples for at least two classes")
@@ -146,16 +141,16 @@ def train(pid:int,payload:TrainIn,db:Session=Depends(db_session)):
  m=ModelRecord(project_id=pid,algorithm=payload.algorithm,artifact=str(path),metrics=metrics,sample_count=len(texts));db.add(m);p.status="ready";db.commit();db.refresh(m)
  return {"model_id":m.id,"algorithm":m.algorithm,"samples":len(texts),"accuracy":metrics["accuracy"],"metrics":metrics,"status":"completed"}
 @app.post("/api/projects/{pid}/predict")
-def predict(pid:int,payload:PredictIn,db:Session=Depends(db_session)):
- if not db.get(Project,pid): raise HTTPException(404,"Project not found")
+def predict(pid:int,payload:PredictIn,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ owned_project(pid,db,user)
  m=db.scalars(select(ModelRecord).where(ModelRecord.project_id==pid).order_by(ModelRecord.created_at.desc())).first()
  if not m: raise HTTPException(404,"Train a model first")
  if not Path(m.artifact).exists(): raise HTTPException(410,"Model artifact missing; retrain after configuring persistent storage")
  pipe=joblib.load(m.artifact);label=str(pipe.predict([payload.text])[0]);confidence=float(max(pipe.predict_proba([payload.text])[0])) if hasattr(pipe,"predict_proba") else None
  return {"prediction":label,"confidence":confidence,"model_id":m.id,"algorithm":m.algorithm}
 @app.get("/api/projects/{pid}/models")
-def models(pid:int,db:Session=Depends(db_session)):
- if not db.get(Project,pid): raise HTTPException(404,"Project not found")
+def models(pid:int,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ owned_project(pid,db,user)
  return [{"id":m.id,"algorithm":m.algorithm,"metrics":m.metrics,"samples":m.sample_count,"created_at":m.created_at.isoformat()} for m in db.scalars(select(ModelRecord).where(ModelRecord.project_id==pid).order_by(ModelRecord.created_at.desc())).all()]
 
 from .auth import router as auth_router
