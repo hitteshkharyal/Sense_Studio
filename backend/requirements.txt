@@ -14,3 +14,5 @@ soundfile>=0.12,<1
 python-jose[cryptography]>=3.3,<4
 argon2-cffi>=23.1,<26
 pydantic[email]>=2.7,<3
+
+python-dotenv>=1.0,<2
