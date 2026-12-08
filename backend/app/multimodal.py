@@ -63,7 +63,7 @@ async def image_sample(pid:int,label:str=Form(...),file:UploadFile=File(...),d:S
  return put(pid,label,"image",image_features(raw),d)
 @router.post("/{pid}/samples/audio")
 async def audio_sample(pid:int,label:str=Form(...),file:UploadFile=File(...),d:Session=Depends(getdb),user:User=Depends(require_user)):
- if project(pid,d).task_type!="audio": raise HTTPException(400,"Not an Audio Studio project")
+ if project(pid,d,user).task_type!="audio": raise HTTPException(400,"Not an Audio Studio project")
  raw=await file.read()
  if len(raw)>15*1024*1024: raise HTTPException(413,"Audio limit is 15 MB")
  return put(pid,label,"audio",audio_features(raw),d)
