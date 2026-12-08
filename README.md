@@ -1,41 +1,86 @@
 # Sense Studio
 
-No-code machine-learning workspace with Image, Audio, Pose and NLP studios.
+A no-code machine-learning workspace with Image, Audio, Pose and NLP studios.
 
-## Included in this MVP
-- Responsive React + TypeScript dashboard and four studio entry points.
-- Project create/list/open/delete backed by FastAPI and SQLAlchemy.
-- NLP text examples by class; TF-IDF + Logistic Regression, Naive Bayes, Linear SVM, Random Forest and KNN training.
-- Model artifact storage, metrics and text prediction API.
-- Netlify and Render deployment configuration.
+## Current capabilities
 
-Image, Audio and Pose are currently UI/project scaffolds; their model training pipelines are not yet implemented. Authentication, user ownership, background jobs, upload management and production model export are future milestones. This starter is not a production-ready multi-user service.
+- React + TypeScript dashboard with project creation, listing, opening and deletion.
+- JWT registration/login with Argon2 password hashing.
+- **Per-user project ownership:** project lists are scoped to the signed-in user; project reads, updates, deletes, sample collection, training, model listing and predictions require a valid bearer token and ownership of the project. Other users receive a 404 for projects they do not own.
+- NLP training using TF-IDF with Logistic Regression, Naive Bayes, Linear SVM, Random Forest or KNN.
+- Image baseline: JPG/PNG/WEBP resized to 32×32 grayscale features.
+- Audio baseline: MFCC summary features.
+- Pose baseline: 99- or 132-value landmark vectors supplied by the client.
+- Model artifact persistence and prediction endpoints.
+- Render Blueprint, Netlify configuration, SPA fallback and CI workflow.
 
-## Local run
-Backend: `cd backend && python -m venv .venv`; activate the environment; `pip install -r requirements.txt`; `uvicorn app.main:app --reload`. API docs: http://localhost:8000/docs.
+These are baseline classifiers, not a full Teachable Machine parity release. MobileNet/transfer learning, YAMNet, live MediaPipe capture, background workers, collaborative roles and model export UI remain future improvements.
 
-Frontend: `cd frontend && npm install`; copy `.env.example` to `.env`; `npm run dev`. Set `VITE_API_URL=http://localhost:8000`.
+## Local development
 
-## Netlify
-Import the repo. Root `netlify.toml` sets base directory `frontend`, build and publish settings. Add environment variable `VITE_API_URL` pointing to the deployed Render service origin, then deploy.
+### Backend
 
-## Render
-Create a Web Service from this repository or use the Blueprint. It uses `backend` as root, installs `requirements.txt`, runs `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, and checks `/health`. Set `CORS_ORIGINS` to the exact Netlify site origin and `DATABASE_URL` to managed PostgreSQL. A persistent disk is configured at `/var/data` for model artifacts; confirm your Render plan supports disks. SQLite is the local default only. Configure durable database and storage before production.
+```bash
+cd backend
+python -m venv .venv
+# Activate the virtual environment, then:
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --reload
+```
 
-## API
-`GET /health`, `GET/POST /api/projects`, `GET/DELETE /api/projects/{id}`, `POST /api/projects/{id}/classes`, `POST /api/projects/{id}/samples/bulk`, `POST /api/projects/{id}/train`, `POST /api/projects/{id}/predict`, `GET /api/projects/{id}/models`.
+The API is available at http://localhost:8000 and Swagger docs at http://localhost:8000/docs.
 
-## Security warning
-No authentication or project ownership checks are implemented. Do not expose this demo to untrusted users or upload sensitive data. Before public multi-user use, add authentication, authorization, upload validation, rate limiting, tenant-isolated storage, background workers, monitoring and backups.
+### Frontend
 
-## Expanded multimodal MVP
+```bash
+cd frontend
+npm install
+cp .env.example .env
+npm run dev
+```
 
-Image, Audio and Pose now have dataset sample endpoints and baseline training/prediction:
-- Image uploads: JPG/PNG/WEBP converted to 32×32 grayscale pixel features.
-- Audio uploads: MFCC summary features extracted with librosa.
-- Pose: supply 99 (33×xyz) or 132 (33×4) landmark values from a pose detector.
-- Train using SVM, Random Forest or KNN; inspect per-class sample counts and test predictions.
+Set `VITE_API_URL=http://localhost:8000` in `frontend/.env`. Vite exposes only variables prefixed with `VITE_`; never put secrets in frontend environment variables.
 
-Authentication endpoints and a sign-in/register UI are also included: `POST /api/auth/register`, `POST /api/auth/login`, and `GET /api/auth/me`. Passwords are hashed with Argon2 and tokens use JWT.
+A combined variable reference is available in the repository root as `example.env`.
 
-**Not production-complete yet:** image/audio baselines are not deep-learning transfer-learning models; pose capture is not yet integrated with live MediaPipe; project APIs do not yet enforce per-user ownership/authorization. Do not store sensitive data or use as a secure multi-tenant service until those controls are implemented. Configure `JWT_SECRET`, `ENVIRONMENT=production`, managed PostgreSQL, and persistent model storage on Render.
+## Netlify deployment
+
+1. Import the GitHub repository into Netlify.
+2. Keep the root `netlify.toml`; it configures `frontend` as the base directory, `npm install && npm run build` as the build command and `dist` as the publish directory.
+3. Set the Netlify environment variable `VITE_API_URL` to the public HTTPS origin of the Render API, for example `https://sense-studio-api.onrender.com` (no trailing slash).
+4. Deploy. The `frontend/public/_redirects` file provides the SPA fallback for client-side routes.
+
+## Render deployment
+
+The root `render.yaml` is the Render Blueprint for the FastAPI web service.
+
+1. In Render, create a Blueprint instance from this repository.
+2. Provide `DATABASE_URL` using a managed PostgreSQL connection string.
+3. Set `JWT_SECRET` to a long, random secret (at least 32 random bytes is a good baseline).
+4. Set `CORS_ORIGINS` to the exact Netlify origin, such as `https://your-site.netlify.app`. For a custom domain, include that exact origin too.
+5. Keep `ENVIRONMENT=production` and `STORAGE_DIR=/var/data`. The Blueprint mounts persistent storage at `/var/data`; confirm the selected Render plan supports persistent disks.
+6. After the service is live, set Netlify's `VITE_API_URL` to the Render service URL and redeploy the frontend.
+
+Do not commit real `.env` files, database URLs, JWT secrets or credentials. Use Render/Netlify dashboard environment settings for production values.
+
+## Existing database upgrade
+
+The ownership schema adds a non-null `projects.owner_id` foreign key. A fresh database creates the current schema automatically. For an existing database created before ownership was introduced, back it up and follow `backend/migrations/001_project_ownership.sql`: register the account that should own legacy projects, replace the placeholder email in the migration, assign those projects, and enforce the NOT NULL constraint using your database's migration process. Existing unowned projects are intentionally not visible to any account.
+
+## API overview
+
+- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
+- `GET/POST /api/projects`, `GET/DELETE /api/projects/{id}`
+- `POST /api/projects/{id}/classes`, `POST /api/projects/{id}/samples/bulk`
+- `POST /api/projects/{id}/train`, `POST /api/projects/{id}/predict`, `GET /api/projects/{id}/models`
+- Image/audio/pose sample, training, summary and prediction routes under `/api/projects/{id}`
+
+All project routes require `Authorization: Bearer <token>`. Authentication does not currently implement project sharing, team membership or granular collaborator roles: the owner is the only authorized user.
+
+## Security and operational notes
+
+- Use HTTPS in production and keep secrets only in the hosting provider's secret environment settings.
+- Configure a durable PostgreSQL database and persistent disk before relying on trained model artifacts.
+- Apply the ownership migration before deploying this code against an older database.
+- Add rate limiting, monitoring, database backups, malware scanning and stronger resource quotas before operating this as a public service.
