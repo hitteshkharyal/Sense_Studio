@@ -107,16 +107,16 @@ The root `render.yaml` is the Render Blueprint for the FastAPI web service.
 3. Set `JWT_SECRET` to a long, random secret (at least 32 random bytes is a good baseline).
 4. Set a separate random `OTP_SECRET` and the Gmail `SMTP_PASSWORD` app password in Render's environment settings. The Blueprint already specifies the sender/admin address and Gmail SMTP host.
 5. Set `CORS_ORIGINS` to the exact Netlify origin, such as `https://your-site.netlify.app`. For a custom domain, include that exact origin too.
-6. Keep `ENVIRONMENT=production` and `STORAGE_DIR=/var/data`. The Blueprint mounts a 1 GB persistent disk at `/var/data`; use a Render plan that supports persistent disks.
+6. Keep `ENVIRONMENT=production`. The Blueprint configures Supabase Storage for model files, so a Render persistent disk is not required.
 7. After the service is live, set Netlify's `VITE_API_URL` to the Render service URL and redeploy the frontend.
 
 ### How model storage works in production
 
-The backend defaults to `STORAGE_DIR=./storage` for local development. It creates a `models` subdirectory there and saves trained `.joblib` files in it. The database stores each model's metadata and the path to its artifact; the model files themselves are not stored in PostgreSQL or Netlify.
+For local development, the backend defaults to `MODEL_STORAGE_BACKEND=local` and `STORAGE_DIR=./storage`. It creates a `models` subdirectory there. On Render Free, that local filesystem is ephemeral; model files can disappear after a restart or deploy, so it must not be used for production model persistence.
 
-In the Render Blueprint, `STORAGE_DIR=/var/data` and a persistent disk is mounted at `/var/data`, so model files are written to `/var/data/models`. The disk keeps those files across service restarts and deploys while the disk remains attached. Do not rely on the default `./storage` path in cloud hosting: a normal service filesystem is ephemeral and files there can disappear during a restart or deploy.
+The Render Blueprint instead sets `MODEL_STORAGE_BACKEND=supabase`. The backend stores trained `.joblib` files in a private Supabase Storage bucket, and PostgreSQL stores model metadata plus the bucket/key reference. Create the bucket named by `MODEL_STORAGE_BUCKET` (default `sense-studio-models`) in the Supabase dashboard, then configure `SUPABASE_URL` and the backend-only `SUPABASE_SECRET_KEY` in Render's environment settings. Never expose the secret key through Vite or commit it.
 
-Render persistent disks are attached to a single service instance and are not a shared filesystem for horizontally scaled instances. Keep this deployment at one instance unless model artifacts are moved to shared/object storage and the app is adapted to use it. The disk is also separate from database backups; back up both PostgreSQL and the disk, and monitor disk usage. If an artifact is lost, its database record will remain but inference/export cannot load the file; retrain the model after restoring persistent storage.
+This keeps artifacts outside Render's ephemeral filesystem and avoids requiring a paid Render disk. Supabase Free has storage and bandwidth limits and is not a substitute for backups; check current plan limits, keep the bucket private, and back up important model artifacts. Existing model records that point to files on a previous Render disk or local path will not be automatically migrated; retrain those models after configuring Supabase Storage.
 
 Do not commit real `.env` files, database URLs, JWT secrets or credentials. Use Render/Netlify dashboard environment settings for production values.
 
@@ -151,6 +151,6 @@ Model exports are Python `joblib` files and require a compatible Python/scikit-l
 ## Security and operational notes
 
 - Use HTTPS in production and keep secrets only in the hosting provider's secret environment settings.
-- Configure a durable PostgreSQL database and persistent disk before relying on trained model artifacts.
+- Configure a durable PostgreSQL database and private Supabase Storage bucket before relying on trained model artifacts.
 - Apply the ownership migration before deploying this code against an older database.
 - Add rate limiting, monitoring, database backups, malware scanning and stronger resource quotas before operating this as a public service.

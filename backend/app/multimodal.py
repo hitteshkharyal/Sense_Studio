@@ -1,10 +1,9 @@
 import io,uuid
-from pathlib import Path
-import numpy as np, joblib
+import numpy as np
 from PIL import Image
 import librosa
 from fastapi import APIRouter,Depends,File,Form,HTTPException,UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel,Field
 from sqlalchemy import Integer,String,Text,ForeignKey,JSON,select
 from sqlalchemy.orm import Mapped,mapped_column,Session
@@ -15,7 +14,8 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
-from .main import Base,engine,SessionLocal,MODELS,Project,User,db_session,resolve_model_artifact
+from .main import Base,engine,SessionLocal,Project,User,db_session
+from .model_storage import load_model_artifact,read_model_artifact,save_model_artifact
 from .auth import require_user
 router=APIRouter(prefix="/api/projects",tags=["image-audio-pose"])
 class FeatureSample(Base):
@@ -115,8 +115,8 @@ def train(pid:int,data:TrainData,d:Session=Depends(getdb),user:User=Depends(requ
  if len(rows)>=max(10,len(classes)*4):
   a,b,c,e=train_test_split(X,labels,test_size=max(.2,len(classes)/len(rows)),random_state=42,stratify=labels)
   model.fit(a,c);metrics={"accuracy":float(accuracy_score(e,model.predict(b))),"evaluation":"stratified_holdout"}
- model.fit(X,labels);path=MODELS/f"feature_{pid}_{uuid.uuid4().hex}.joblib";joblib.dump(model,path)
- rec=FeatureModel(project_id=pid,algorithm=data.algorithm,artifact=str(path),metrics=metrics,sample_count=len(rows));d.add(rec);p.status="ready";d.commit();d.refresh(rec)
+ model.fit(X,labels);artifact=save_model_artifact(model,f"feature_{pid}_{uuid.uuid4().hex}.joblib")
+ rec=FeatureModel(project_id=pid,algorithm=data.algorithm,artifact=artifact,metrics=metrics,sample_count=len(rows));d.add(rec);p.status="ready";d.commit();d.refresh(rec)
  return {"model_id":rec.id,"algorithm":rec.algorithm,"samples":len(rows),"metrics":metrics,"status":"completed"}
 class PredictData(BaseModel):
  features:list[float]=Field(min_length=3,max_length=300)
@@ -135,8 +135,7 @@ def prediction_result(model,x,model_id):
 def predict(pid:int,data:PredictData,d:Session=Depends(getdb),user:User=Depends(require_user)):
  project(pid,d,user);m=d.scalars(select(FeatureModel).where(FeatureModel.project_id==pid).order_by(FeatureModel.id.desc())).first()
  if not m: raise HTTPException(404,"Train a model first")
- if not Path(m.artifact).exists(): raise HTTPException(410,"Model file missing")
- model=joblib.load(m.artifact);x=np.asarray(data.features,dtype=np.float32).reshape(1,-1)
+ model=load_model_artifact(m.artifact);x=np.asarray(data.features,dtype=np.float32).reshape(1,-1)
  if x.shape[1]!=model.n_features_in_: raise HTTPException(400,"Feature vector has the wrong length")
  return prediction_result(model,x,m.id)
 @router.get("/{pid}/samples/summary")
@@ -155,8 +154,8 @@ def export_feature_model(pid:int,model_id:int,d:Session=Depends(getdb),user:User
  project(pid,d,user)
  model=d.scalars(select(FeatureModel).where(FeatureModel.id==model_id,FeatureModel.project_id==pid)).first()
  if not model: raise HTTPException(404,"Model not found")
- path=resolve_model_artifact(model.artifact)
- return FileResponse(path,filename=f"sense-studio-project-{pid}-model-{model_id}.joblib",media_type="application/octet-stream")
+ filename=f"sense-studio-project-{pid}-model-{model_id}.joblib"
+ return Response(content=read_model_artifact(model.artifact),headers={"Content-Disposition":f'attachment; filename="{filename}"'},media_type="application/octet-stream")
 
 @router.post("/{pid}/predict-upload")
 async def predict_upload(pid:int,file:UploadFile=File(...),d:Session=Depends(getdb),user:User=Depends(require_user)):
@@ -166,10 +165,9 @@ async def predict_upload(pid:int,file:UploadFile=File(...),d:Session=Depends(get
  if len(raw)>15*1024*1024: raise HTTPException(413,"File exceeds 15 MB")
  rows=d.scalars(select(FeatureModel).where(FeatureModel.project_id==pid).order_by(FeatureModel.id.desc())).first()
  if not rows: raise HTTPException(404,"Train a model first")
- if not Path(rows.artifact).exists(): raise HTTPException(410,"Model file missing")
  if p.task_type=="image":
   if file.content_type not in ("image/jpeg","image/png","image/webp"): raise HTTPException(415,"Use JPG, PNG or WEBP")
   features=image_features(raw)
  else: features=audio_features(raw)
- model=joblib.load(rows.artifact);x=np.asarray(features,dtype=np.float32).reshape(1,-1)
+ model=load_model_artifact(rows.artifact);x=np.asarray(features,dtype=np.float32).reshape(1,-1)
  return prediction_result(model,x,rows.id)

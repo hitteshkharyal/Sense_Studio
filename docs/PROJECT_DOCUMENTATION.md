@@ -11,7 +11,7 @@ It also includes browser-local computer-vision tools:
 - Crowd counting with local visitor analytics
 - Camera-triggered voice greetings
 
-The backend stores projects and model metadata in PostgreSQL. Uploaded model artifacts are stored on the configured storage volume. Image, audio, pose, text, authentication, and ownership data are isolated per account.
+The backend stores projects and model metadata in PostgreSQL. Model artifacts use local storage in development and a private Supabase Storage bucket in the free Render production configuration. Image, audio, pose, text, authentication, and ownership data are isolated per account.
 
 ## 2. How the project was built
 
@@ -363,17 +363,17 @@ Netlify serves static frontend files only. It does not host the API or persist t
 3. Configure separate random `JWT_SECRET` and `OTP_SECRET` values.
 4. Configure `SMTP_PASSWORD` with a Gmail app password. The Blueprint already supplies the SMTP host and sender settings; configure any other SMTP values if yours differ.
 5. Set `CORS_ORIGINS` to the exact Netlify site origin, such as `https://your-site.netlify.app`. Add the exact custom-domain origin too if applicable.
-6. Keep `ENVIRONMENT=production` and `STORAGE_DIR=/var/data`.
-7. Use a Render plan that supports persistent disks. The Blueprint declares a 1 GB disk mounted at `/var/data`.
+6. Keep `ENVIRONMENT=production`. The Blueprint configures `MODEL_STORAGE_BACKEND=supabase`, `MODEL_STORAGE_BUCKET=sense-studio-models`, and the required Supabase environment variables.
+7. In Supabase Storage, create a **private** bucket named `sense-studio-models`. Set `SUPABASE_URL` and the backend-only `SUPABASE_SECRET_KEY` in Render's environment settings. Do not expose the secret key to the frontend.
 8. Once the API is live, set Netlify's `VITE_API_URL` to the Render service's public HTTPS URL and redeploy the frontend.
 
 ### Model storage and persistence
 
-The backend reads `STORAGE_DIR` and creates a `models` directory beneath it. If `STORAGE_DIR` is unset, it defaults to `./storage`, a path relative to the backend process's working directory. This is suitable for local development only: a cloud service's ordinary filesystem is generally ephemeral, so files written there can disappear when the service restarts or is redeployed.
+For local development, the backend defaults to `MODEL_STORAGE_BACKEND=local`, reads `STORAGE_DIR` (default `./storage`), and creates a `models` directory beneath it. Render Free has an ephemeral filesystem, so local model files may be lost after a restart or deploy; do not rely on it for production model persistence.
 
-The Render Blueprint overrides that default with `/var/data` and mounts a persistent disk at the same path. The app writes model artifacts to `/var/data/models`; PostgreSQL stores the model metadata and artifact path, but not the artifact bytes. The attached disk keeps files across restarts and deploys for as long as it remains attached. Removing or losing the disk leaves database records pointing to missing files; restore the disk from backup or retrain those models.
+In production, the Blueprint uses Supabase Storage instead of Render's local filesystem. The app uploads model artifacts to the private bucket and records a `supabase://` bucket/key reference in PostgreSQL; inference and export download the artifact from that bucket. Supabase Free has storage and bandwidth limits that can change, so check the current quota and back up important artifacts. Existing model rows that point to local paths are not migrated automatically; retrain those models after configuring the bucket.
 
-Render persistent disks are attached to a single service instance, not shared between horizontally scaled instances. Keep this configuration at one instance unless you migrate artifacts to shared/object storage and adapt the application to use it. Back up model storage separately from PostgreSQL and monitor the configured disk capacity. The current disk is 1 GB.
+Keep the bucket private. The backend uses `SUPABASE_SECRET_KEY` server-side for object operations; never put it in `frontend/.env`, a `VITE_` variable, or source control. The Render Free web service can sleep when idle, but model files remain in Supabase Storage independently of the Render instance.
 
 ## 11. Testing and validation
 
@@ -414,7 +414,7 @@ cd E:\Sense_Studio\backend
 | Camera or microphone blocked | Allow browser permissions and use HTTPS or localhost |
 | YOLO model cannot load | Check internet access and Hugging Face availability |
 | Pose model cannot load | Check public CDN access for MediaPipe runtime/model |
-| Model artifact missing | Configure persistent storage and retrain |
+| Model artifact missing | Check Supabase bucket configuration and retrain if the file is absent |
 | 404 on another user's project | This is intentional ownership isolation |
 | `SQLite is not supported` | Use PostgreSQL, including the `postgresql+psycopg://` driver |
 | Frontend cannot reach API | Verify `VITE_API_URL` and restart Vite after changing `.env` |

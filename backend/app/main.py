@@ -1,17 +1,21 @@
 import os,re,uuid
 from dotenv import load_dotenv
 load_dotenv()
-from pathlib import Path
 from datetime import datetime,timezone
 from typing import Literal
-import joblib
 from fastapi import FastAPI,Depends,HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel,Field
 from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,JSON,select
 from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,relationship,sessionmaker,Session
 from .rate_limit import enforce_api_rate_limit
+from .model_storage import (
+ delete_model_artifact,
+ load_model_artifact,
+ read_model_artifact,
+ save_model_artifact,
+)
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.pipeline import Pipeline
 from sklearn.naive_bayes import MultinomialNB
@@ -32,7 +36,6 @@ if not DB.startswith("postgresql+psycopg://"):
  raise RuntimeError("DATABASE_URL must use PostgreSQL with the psycopg driver")
 engine=create_engine(DB,pool_pre_ping=True)
 SessionLocal=sessionmaker(bind=engine,autoflush=False,expire_on_commit=False)
-STORE=Path(os.getenv("STORAGE_DIR","./storage")); MODELS=STORE/"models"; MODELS.mkdir(parents=True,exist_ok=True)
 class Base(DeclarativeBase): pass
 class User(Base):
  __tablename__="users"
@@ -79,12 +82,6 @@ def db_session():
  db=SessionLocal()
  try: yield db
  finally: db.close()
-def resolve_model_artifact(artifact:str)->Path:
- path=Path(artifact).resolve()
- try: path.relative_to(MODELS.resolve())
- except ValueError: raise HTTPException(410,"Model artifact is outside configured storage")
- if not path.is_file(): raise HTTPException(410,"Model artifact missing; retrain after configuring persistent storage")
- return path
 def out(p): return {"id":p.id,"name":p.name,"description":p.description,"task_type":p.task_type,"status":p.status,"created_at":p.created_at.isoformat() if p.created_at else None}
 class ProjectIn(BaseModel):
  name:str=Field(min_length=1,max_length=150)
@@ -143,7 +140,8 @@ def get_project(pid:int,db:Session=Depends(db_session),user:User=Depends(require
 @app.delete("/api/projects/{pid}")
 def delete(pid:int,db:Session=Depends(db_session),user:User=Depends(require_user)):
  p=owned_project(pid,db,user)
- for m in db.scalars(select(ModelRecord).where(ModelRecord.project_id==pid)).all(): Path(m.artifact).unlink(missing_ok=True)
+ for m in db.scalars(select(ModelRecord).where(ModelRecord.project_id==pid)).all(): delete_model_artifact(m.artifact)
+ for m in db.scalars(select(FeatureModel).where(FeatureModel.project_id==pid)).all(): delete_model_artifact(m.artifact)
  db.delete(p);db.commit();return {"deleted":True}
 @app.post("/api/projects/{pid}/classes",status_code=201)
 def add_class(pid:int,payload:ClassIn,db:Session=Depends(db_session),user:User=Depends(require_user)):
@@ -182,16 +180,15 @@ def train(pid:int,payload:TrainIn,db:Session=Depends(db_session),user:User=Depen
  if can_split:
   xtr,xte,ytr,yte=train_test_split(texts,labels,test_size=max(.2,len(unique)/len(texts)),random_state=42,stratify=labels);pipe.fit(xtr,ytr);pred=pipe.predict(xte);acc=float(accuracy_score(yte,pred));pr,re,f1,_=precision_recall_fscore_support(yte,pred,average="weighted",zero_division=0);metrics={"accuracy":acc,"precision":float(pr),"recall":float(re),"f1_score":float(f1),"evaluation_samples":len(yte),"evaluation":"stratified_holdout"}
  else: metrics={"accuracy":None,"precision":None,"recall":None,"f1_score":None,"evaluation":"not_available_small_dataset","note":"Dataset too small for reliable holdout evaluation"}
- pipe.fit(texts,labels);path=MODELS/f"project_{pid}_{uuid.uuid4().hex}.joblib";joblib.dump(pipe,path)
- m=ModelRecord(project_id=pid,algorithm=payload.algorithm,artifact=str(path),metrics=metrics,sample_count=len(texts));db.add(m);p.status="ready";db.commit();db.refresh(m)
+ pipe.fit(texts,labels);artifact=save_model_artifact(pipe,f"project_{pid}_{uuid.uuid4().hex}.joblib")
+ m=ModelRecord(project_id=pid,algorithm=payload.algorithm,artifact=artifact,metrics=metrics,sample_count=len(texts));db.add(m);p.status="ready";db.commit();db.refresh(m)
  return {"model_id":m.id,"algorithm":m.algorithm,"samples":len(texts),"accuracy":metrics["accuracy"],"metrics":metrics,"status":"completed"}
 @app.post("/api/projects/{pid}/predict")
 def predict(pid:int,payload:PredictIn,db:Session=Depends(db_session),user:User=Depends(require_user)):
  owned_project(pid,db,user)
  m=db.scalars(select(ModelRecord).where(ModelRecord.project_id==pid).order_by(ModelRecord.created_at.desc())).first()
  if not m: raise HTTPException(404,"Train a model first")
- if not Path(m.artifact).exists(): raise HTTPException(410,"Model artifact missing; retrain after configuring persistent storage")
- pipe=joblib.load(m.artifact);label=str(pipe.predict([payload.text])[0]);confidence=float(max(pipe.predict_proba([payload.text])[0])) if hasattr(pipe,"predict_proba") else None
+ pipe=load_model_artifact(m.artifact);label=str(pipe.predict([payload.text])[0]);confidence=float(max(pipe.predict_proba([payload.text])[0])) if hasattr(pipe,"predict_proba") else None
  return {"prediction":label,"confidence":confidence,"model_id":m.id,"algorithm":m.algorithm}
 @app.get("/api/projects/{pid}/models")
 def models(pid:int,db:Session=Depends(db_session),user:User=Depends(require_user)):
@@ -202,8 +199,8 @@ def export_model(pid:int,model_id:int,db:Session=Depends(db_session),user:User=D
  owned_project(pid,db,user)
  model=db.scalars(select(ModelRecord).where(ModelRecord.id==model_id,ModelRecord.project_id==pid)).first()
  if not model: raise HTTPException(404,"Model not found")
- path=resolve_model_artifact(model.artifact)
- return FileResponse(path,filename=f"sense-studio-project-{pid}-model-{model_id}.joblib",media_type="application/octet-stream")
+ filename=f"sense-studio-project-{pid}-model-{model_id}.joblib"
+ return Response(content=read_model_artifact(model.artifact),headers={"Content-Disposition":f'attachment; filename="{filename}"'},media_type="application/octet-stream")
 
-from .multimodal import router as multimodal_router
+from .multimodal import FeatureModel,router as multimodal_router
 app.include_router(multimodal_router)

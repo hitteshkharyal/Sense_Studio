@@ -313,7 +313,7 @@
           <li><b>Build training studios.</b> Add text, image, audio, and pose sample collection and scikit-learn training.</li>
           <li><b>Add local AI tools.</b> Integrate MediaPipe, ONNX Runtime Web, YOLOX-nano, and browser speech synthesis.</li>
           <li><b>Add analytics and export.</b> Persist visitor totals locally and allow CSV/model export.</li>
-          <li><b>Configure deployment.</b> Prepare Render, Netlify, environment variables, and persistent storage.</li>
+          <li><b>Configure deployment.</b> Prepare Render, Netlify, environment variables, and Supabase Storage for model artifacts.</li>
         </ol>
 
         <h3>Technology stack</h3>
@@ -485,12 +485,13 @@ STORAGE_DIR=./storage</code></pre>
           <li>Create a Blueprint from the repository's root <code>render.yaml</code>.</li>
           <li>Set PostgreSQL <code>DATABASE_URL</code>, separate random <code>JWT_SECRET</code> and <code>OTP_SECRET</code>, and the SMTP app password in Render environment settings.</li>
           <li>Set <code>CORS_ORIGINS</code> to the exact Netlify origin, including any custom domain.</li>
-          <li>Keep <code>ENVIRONMENT=production</code> and <code>STORAGE_DIR=/var/data</code>. Use a Render plan that supports persistent disks; this Blueprint mounts a 1 GB disk at <code>/var/data</code>.</li>
+          <li>Keep <code>ENVIRONMENT=production</code>. The Blueprint uses Supabase Storage for model artifacts, so no Render persistent disk is required.</li>
+          <li>Create a private Supabase Storage bucket named <code>sense-studio-models</code>, then set <code>SUPABASE_URL</code> and backend-only <code>SUPABASE_SECRET_KEY</code> in Render environment settings.</li>
           <li>After the API is live, set Netlify's <code>VITE_API_URL</code> to the Render URL and redeploy.</li>
         </ol>
         <h3>How model storage works</h3>
-        <p>The backend creates a <code>models</code> subdirectory under <code>STORAGE_DIR</code> and saves trained <code>.joblib</code> files there. If unset, it defaults to <code>./storage</code>, relative to the backend process; this local-development path is not durable on a cloud service's ephemeral filesystem.</p>
-        <p>With the Blueprint configuration, model files go to <code>/var/data/models</code> on Render's mounted persistent disk. PostgreSQL stores model metadata and artifact paths, not the model file contents. The disk persists across restarts and deploys while attached, but is not a backup and is attached to one instance, not shared across horizontally scaled instances. Back up PostgreSQL and the disk separately, monitor its 1 GB capacity, and move artifacts to shared/object storage before scaling the API horizontally.</p>
+        <p>Local development defaults to <code>MODEL_STORAGE_BACKEND=local</code> and <code>STORAGE_DIR=./storage</code>. Render Free's filesystem is ephemeral, so it must not be used for production model persistence.</p>
+        <p>In production, model files are uploaded to the private Supabase Storage bucket. PostgreSQL stores metadata and a bucket/key reference, not the model bytes. Keep the bucket private, never expose <code>SUPABASE_SECRET_KEY</code> to the frontend, check the current Supabase Free storage/bandwidth limits, and back up important model artifacts. Existing model rows pointing to local file paths are not migrated automatically; retrain them after configuring object storage.</p>
       </section>
 
       <section id="testing">
@@ -518,7 +519,7 @@ npm run build</code></pre>
             <tr><td>OTP email not sent</td><td>Configure all SMTP variables and app password</td></tr>
             <tr><td>Camera blocked</td><td>Allow permission and use HTTPS or localhost</td></tr>
             <tr><td>YOLO model cannot load</td><td>Check internet access to Hugging Face</td></tr>
-            <tr><td>Model artifact missing</td><td>Configure persistent storage and retrain</td></tr>
+            <tr><td>Model artifact missing</td><td>Check Supabase bucket configuration and retrain if the file is absent</td></tr>
             <tr><td>Unexpected project 404</td><td>Confirm the project belongs to the signed-in account</td></tr>
             <tr><td>Frontend cannot reach API</td><td>Check <code>VITE_API_URL</code> and restart Vite</td></tr>
           </tbody>

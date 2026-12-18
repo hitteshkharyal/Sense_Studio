@@ -13,8 +13,14 @@ services:
         sync: false
       - key: DATABASE_URL
         sync: false
-      - key: STORAGE_DIR
-        value: /var/data
+      - key: MODEL_STORAGE_BACKEND
+        value: supabase
+      - key: MODEL_STORAGE_BUCKET
+        value: sense-studio-models
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
       - key: JWT_SECRET
         sync: false
       - key: OTP_SECRET
@@ -35,7 +41,3 @@ services:
         value: "true"
       - key: ENVIRONMENT
         value: production
-    disk:
-      name: sense-studio-models
-      mountPath: /var/data
-      sizeGB: 1
