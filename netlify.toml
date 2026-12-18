@@ -4,6 +4,8 @@
   publish = "dist"
 [build.environment]
   NODE_VERSION = "20"
+  # This public API origin is intentionally embedded in the frontend bundle by Vite.
+  SECRETS_SCAN_OMIT_KEYS = "VITE_API_URL"
 [[redirects]]
   from = "/*"
   to = "/index.html"
