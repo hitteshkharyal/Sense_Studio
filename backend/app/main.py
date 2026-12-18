@@ -6,10 +6,12 @@ from datetime import datetime,timezone
 from typing import Literal
 import joblib
 from fastapi import FastAPI,Depends,HTTPException
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel,Field
 from sqlalchemy import create_engine,String,Text,DateTime,ForeignKey,Integer,JSON,select
 from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,relationship,sessionmaker,Session
+from .rate_limit import enforce_api_rate_limit
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.pipeline import Pipeline
 from sklearn.naive_bayes import MultinomialNB
@@ -19,10 +21,16 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score,precision_recall_fscore_support
-DB=os.getenv("DATABASE_URL","sqlite:///./sense_studio.db")
+DB=os.getenv("DATABASE_URL","").strip()
+if not DB:
+ raise RuntimeError("DATABASE_URL is required; configure a PostgreSQL connection URI in backend/.env")
+if "<DB_PASSWORD>" in DB:
+ raise RuntimeError("Replace the DATABASE_URL password placeholder in backend/.env")
 if DB.startswith("postgres://"): DB=DB.replace("postgres://","postgresql+psycopg://",1)
-elif DB.startswith("postgresql://") and "+psycopg" not in DB: DB=DB.replace("postgresql://","postgresql+psycopg://",1)
-engine=create_engine(DB,connect_args={"check_same_thread":False} if DB.startswith("sqlite") else {},pool_pre_ping=True)
+elif DB.startswith("postgresql://"): DB=DB.replace("postgresql://","postgresql+psycopg://",1)
+if not DB.startswith("postgresql+psycopg://"):
+ raise RuntimeError("DATABASE_URL must use PostgreSQL with the psycopg driver")
+engine=create_engine(DB,pool_pre_ping=True)
 SessionLocal=sessionmaker(bind=engine,autoflush=False,expire_on_commit=False)
 STORE=Path(os.getenv("STORAGE_DIR","./storage")); MODELS=STORE/"models"; MODELS.mkdir(parents=True,exist_ok=True)
 class Base(DeclarativeBase): pass
@@ -71,6 +79,12 @@ def db_session():
  db=SessionLocal()
  try: yield db
  finally: db.close()
+def resolve_model_artifact(artifact:str)->Path:
+ path=Path(artifact).resolve()
+ try: path.relative_to(MODELS.resolve())
+ except ValueError: raise HTTPException(410,"Model artifact is outside configured storage")
+ if not path.is_file(): raise HTTPException(410,"Model artifact missing; retrain after configuring persistent storage")
+ return path
 def out(p): return {"id":p.id,"name":p.name,"description":p.description,"task_type":p.task_type,"status":p.status,"created_at":p.created_at.isoformat() if p.created_at else None}
 class ProjectIn(BaseModel):
  name:str=Field(min_length=1,max_length=150)
@@ -83,9 +97,26 @@ class SamplesIn(BaseModel):
 class TrainIn(BaseModel):
  algorithm:Literal["Logistic Regression","Naive Bayes","Linear SVM","Random Forest","KNN"]="Logistic Regression"
 class PredictIn(BaseModel): text:str=Field(min_length=1,max_length=10000)
-app=FastAPI(title="Sense Studio API",version="0.2.0")
-from .auth import router as auth_router, require_user
+app=FastAPI(title="Sense Studio API",version="0.2.0",dependencies=[Depends(enforce_api_rate_limit)])
+from .auth import (
+ ensure_mail_configured,
+ is_superadmin,
+ issue_otp,
+ require_superadmin,
+ router as auth_router,
+ require_user,
+)
 app.include_router(auth_router)
+@app.get("/api/admin/users")
+def admin_users(db:Session=Depends(db_session),admin:User=Depends(require_superadmin)):
+ return [{"id":u.id,"name":u.name,"email":u.email,"is_superadmin":is_superadmin(u)} for u in db.scalars(select(User).order_by(User.id).limit(500)).all()]
+@app.post("/api/admin/users/{user_id}/password-reset",status_code=202)
+def admin_password_reset(user_id:int,db:Session=Depends(db_session),admin:User=Depends(require_superadmin)):
+ ensure_mail_configured()
+ target=db.get(User,user_id)
+ if not target: raise HTTPException(404,"User not found")
+ issue_otp(db,target.email.casefold(),"password_reset")
+ return {"message":"A reset code was sent to the user's registered email."}
 def owned_project(pid:int,db:Session,user:User):
  p=db.get(Project,pid)
  if not p or p.owner_id!=user.id: raise HTTPException(404,"Project not found")
@@ -98,6 +129,10 @@ def root(): return {"name":"Sense Studio API","status":"ok","docs":"/docs"}
 def health(): return {"status":"healthy"}
 @app.get("/api/projects")
 def projects(db:Session=Depends(db_session),user:User=Depends(require_user)): return [out(p) for p in db.scalars(select(Project).where(Project.owner_id==user.id).order_by(Project.created_at.desc())).all()]
+@app.get("/api/projects/{pid}/classes")
+def project_classes(pid:int,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ p=owned_project(pid,db,user)
+ return [{"id":c.id,"name":c.name} for c in db.scalars(select(ProjectClass).where(ProjectClass.project_id==p.id).order_by(ProjectClass.id)).all()]
 @app.post("/api/projects",status_code=201)
 def create(payload:ProjectIn,db:Session=Depends(db_session),user:User=Depends(require_user)):
  p=Project(owner_id=user.id,name=payload.name.strip(),description=payload.description.strip(),task_type=payload.task_type);db.add(p);db.commit();db.refresh(p);return out(p)
@@ -125,6 +160,14 @@ def add_samples(pid:int,payload:SamplesIn,db:Session=Depends(db_session),user:Us
  clean=[re.sub(r"\s+"," ",x).strip() for x in payload.texts if x.strip()]
  if not clean: raise HTTPException(400,"No non-empty examples")
  db.add_all([Sample(project_id=pid,label=label,text=x) for x in clean]);db.commit();return {"added":len(clean),"label":label}
+@app.get("/api/projects/{pid}/nlp/summary")
+def nlp_summary(pid:int,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ p=owned_project(pid,db,user)
+ if p.task_type!="nlp": raise HTTPException(400,"NLP summary is only available for text projects")
+ rows=db.scalars(select(Sample).where(Sample.project_id==pid)).all()
+ counts={}
+ for row in rows: counts[row.label]=counts.get(row.label,0)+1
+ return {"total":len(rows),"classes":counts}
 def classifier(name):
  return {"Logistic Regression":LogisticRegression(max_iter=1000,class_weight="balanced"),"Naive Bayes":MultinomialNB(),"Linear SVM":LinearSVC(class_weight="balanced"),"Random Forest":RandomForestClassifier(n_estimators=160,class_weight="balanced",random_state=42),"KNN":KNeighborsClassifier(n_neighbors=3)}[name]
 @app.post("/api/projects/{pid}/train")
@@ -154,6 +197,13 @@ def predict(pid:int,payload:PredictIn,db:Session=Depends(db_session),user:User=D
 def models(pid:int,db:Session=Depends(db_session),user:User=Depends(require_user)):
  owned_project(pid,db,user)
  return [{"id":m.id,"algorithm":m.algorithm,"metrics":m.metrics,"samples":m.sample_count,"created_at":m.created_at.isoformat()} for m in db.scalars(select(ModelRecord).where(ModelRecord.project_id==pid).order_by(ModelRecord.created_at.desc())).all()]
+@app.get("/api/projects/{pid}/models/{model_id}/export")
+def export_model(pid:int,model_id:int,db:Session=Depends(db_session),user:User=Depends(require_user)):
+ owned_project(pid,db,user)
+ model=db.scalars(select(ModelRecord).where(ModelRecord.id==model_id,ModelRecord.project_id==pid)).first()
+ if not model: raise HTTPException(404,"Model not found")
+ path=resolve_model_artifact(model.artifact)
+ return FileResponse(path,filename=f"sense-studio-project-{pid}-model-{model_id}.joblib",media_type="application/octet-stream")
 
 from .multimodal import router as multimodal_router
 app.include_router(multimodal_router)

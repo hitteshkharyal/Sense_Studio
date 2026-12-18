@@ -4,6 +4,7 @@ import numpy as np, joblib
 from PIL import Image
 import librosa
 from fastapi import APIRouter,Depends,File,Form,HTTPException,UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel,Field
 from sqlalchemy import Integer,String,Text,ForeignKey,JSON,select
 from sqlalchemy.orm import Mapped,mapped_column,Session
@@ -14,7 +15,7 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
-from .main import Base,engine,SessionLocal,MODELS,Project,User,db_session
+from .main import Base,engine,SessionLocal,MODELS,Project,User,db_session,resolve_model_artifact
 from .auth import require_user
 router=APIRouter(prefix="/api/projects",tags=["image-audio-pose"])
 class FeatureSample(Base):
@@ -61,6 +62,27 @@ async def image_sample(pid:int,label:str=Form(...),file:UploadFile=File(...),d:S
  raw=await file.read()
  if len(raw)>8*1024*1024: raise HTTPException(413,"Image limit is 8 MB")
  return put(pid,label,"image",image_features(raw),d)
+@router.post("/{pid}/samples/image/bulk",status_code=201)
+async def image_samples_bulk(pid:int,label:str=Form(...),files:list[UploadFile]=File(...),d:Session=Depends(getdb),user:User=Depends(require_user)):
+ if project(pid,d,user).task_type!="image": raise HTTPException(400,"Not an Image Studio project")
+ clean_label=label.strip()
+ if not clean_label: raise HTTPException(400,"Enter a class label")
+ if not files: raise HTTPException(400,"Choose at least one image")
+ if len(files)>50: raise HTTPException(413,"A batch can contain at most 50 images")
+ max_file_bytes=8*1024*1024
+ max_batch_bytes=40*1024*1024
+ total_bytes=0
+ vectors=[]
+ for file in files:
+  if file.content_type not in ("image/jpeg","image/png","image/webp"): raise HTTPException(415,"Use JPG, PNG or WEBP")
+  raw=await file.read(max_file_bytes+1)
+  if len(raw)>max_file_bytes: raise HTTPException(413,"Each image must be 8 MB or smaller")
+  total_bytes+=len(raw)
+  if total_bytes>max_batch_bytes: raise HTTPException(413,"A batch cannot exceed 40 MB total")
+  vectors.append(image_features(raw))
+ d.add_all([FeatureSample(project_id=pid,label=clean_label,modality="image",vector=vector) for vector in vectors])
+ d.commit()
+ return {"added":len(vectors),"label":clean_label}
 @router.post("/{pid}/samples/audio")
 async def audio_sample(pid:int,label:str=Form(...),file:UploadFile=File(...),d:Session=Depends(getdb),user:User=Depends(require_user)):
  if project(pid,d,user).task_type!="audio": raise HTTPException(400,"Not an Audio Studio project")
@@ -98,6 +120,17 @@ def train(pid:int,data:TrainData,d:Session=Depends(getdb),user:User=Depends(requ
  return {"model_id":rec.id,"algorithm":rec.algorithm,"samples":len(rows),"metrics":metrics,"status":"completed"}
 class PredictData(BaseModel):
  features:list[float]=Field(min_length=3,max_length=300)
+def prediction_result(model,x,model_id):
+ probabilities=model.predict_proba(x)[0]
+ return {
+  "prediction":str(model.predict(x)[0]),
+  "confidence":float(np.max(probabilities)),
+  "class_probabilities":[
+   {"label":str(label),"probability":float(probability)}
+   for label,probability in zip(model.classes_,probabilities)
+  ],
+  "model_id":model_id,
+ }
 @router.post("/{pid}/predict-features")
 def predict(pid:int,data:PredictData,d:Session=Depends(getdb),user:User=Depends(require_user)):
  project(pid,d,user);m=d.scalars(select(FeatureModel).where(FeatureModel.project_id==pid).order_by(FeatureModel.id.desc())).first()
@@ -105,12 +138,25 @@ def predict(pid:int,data:PredictData,d:Session=Depends(getdb),user:User=Depends(
  if not Path(m.artifact).exists(): raise HTTPException(410,"Model file missing")
  model=joblib.load(m.artifact);x=np.asarray(data.features,dtype=np.float32).reshape(1,-1)
  if x.shape[1]!=model.n_features_in_: raise HTTPException(400,"Feature vector has the wrong length")
- pred=str(model.predict(x)[0]);return {"prediction":pred,"confidence":float(np.max(model.predict_proba(x)[0])),"model_id":m.id}
+ return prediction_result(model,x,m.id)
 @router.get("/{pid}/samples/summary")
 def summary(pid:int,d:Session=Depends(getdb),user:User=Depends(require_user)):
  p=project(pid,d,user);rows=d.scalars(select(FeatureSample).where(FeatureSample.project_id==pid)).all();counts={}
  for r in rows: counts[r.label]=counts.get(r.label,0)+1
  return {"total":len(rows),"classes":counts,"modality":p.task_type}
+
+@router.get("/{pid}/feature-models")
+def feature_models(pid:int,d:Session=Depends(getdb),user:User=Depends(require_user)):
+ project(pid,d,user)
+ return [{"id":m.id,"algorithm":m.algorithm,"metrics":m.metrics,"samples":m.sample_count} for m in d.scalars(select(FeatureModel).where(FeatureModel.project_id==pid).order_by(FeatureModel.id.desc())).all()]
+
+@router.get("/{pid}/feature-models/{model_id}/export")
+def export_feature_model(pid:int,model_id:int,d:Session=Depends(getdb),user:User=Depends(require_user)):
+ project(pid,d,user)
+ model=d.scalars(select(FeatureModel).where(FeatureModel.id==model_id,FeatureModel.project_id==pid)).first()
+ if not model: raise HTTPException(404,"Model not found")
+ path=resolve_model_artifact(model.artifact)
+ return FileResponse(path,filename=f"sense-studio-project-{pid}-model-{model_id}.joblib",media_type="application/octet-stream")
 
 @router.post("/{pid}/predict-upload")
 async def predict_upload(pid:int,file:UploadFile=File(...),d:Session=Depends(getdb),user:User=Depends(require_user)):
@@ -126,5 +172,4 @@ async def predict_upload(pid:int,file:UploadFile=File(...),d:Session=Depends(get
   features=image_features(raw)
  else: features=audio_features(raw)
  model=joblib.load(rows.artifact);x=np.asarray(features,dtype=np.float32).reshape(1,-1)
- pred=str(model.predict(x)[0])
- return {"prediction":pred,"confidence":float(np.max(model.predict_proba(x)[0])),"model_id":rows.id}
+ return prediction_result(model,x,rows.id)
