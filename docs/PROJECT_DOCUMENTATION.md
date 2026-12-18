@@ -234,11 +234,16 @@ Configure at least:
 - `JWT_SECRET`
 - `OTP_SECRET`
 - `SUPERADMIN_EMAIL`
+- `EMAIL_PROVIDER` (`smtp` locally; `gmail_api` on Render Free)
+- `EMAIL_FROM`
 - `SMTP_HOST`
 - `SMTP_PORT`
 - `SMTP_USER`
 - `SMTP_PASSWORD`
 - `SMTP_FROM`
+- `GMAIL_CLIENT_ID`
+- `GMAIL_CLIENT_SECRET`
+- `GMAIL_REFRESH_TOKEN`
 - `CORS_ORIGINS`
 - `STORAGE_DIR`
 
@@ -361,11 +366,22 @@ Netlify serves static frontend files only. It does not host the API or persist t
 1. Create a Render Blueprint from the repository's root `render.yaml`.
 2. Configure `DATABASE_URL` with a PostgreSQL connection URI (for example, the Supabase session pooler URI).
 3. Configure separate random `JWT_SECRET` and `OTP_SECRET` values.
-4. Configure `SMTP_PASSWORD` with a Gmail app password. The Blueprint already supplies the SMTP host and sender settings; configure any other SMTP values if yours differ.
+4. Configure the Gmail API OAuth credentials listed in the Blueprint. Render Free blocks outbound SMTP ports 465 and 587, so Gmail SMTP and App Passwords cannot send from this service.
 5. Set `CORS_ORIGINS` to the exact Netlify site origin, such as `https://your-site.netlify.app`. Add the exact custom-domain origin too if applicable.
 6. Keep `ENVIRONMENT=production`. The Blueprint configures `MODEL_STORAGE_BACKEND=supabase`, `MODEL_STORAGE_BUCKET=sense-studio-models`, and the required Supabase environment variables.
 7. In Supabase Storage, create a **private** bucket named `sense-studio-models`. Set `SUPABASE_URL` and the backend-only `SUPABASE_SECRET_KEY` in Render's environment settings. Do not expose the secret key to the frontend.
 8. Once the API is live, set Netlify's `VITE_API_URL` to the Render service's public HTTPS URL and redeploy the frontend.
+
+### Gmail API email on Render Free
+
+1. In Google Cloud Console, create a project and enable the Gmail API.
+2. Configure the OAuth consent screen and add the Gmail sender account as a test user while testing.
+3. Create a **Web application** OAuth client and add `https://developers.google.com/oauthplayground` as an authorized redirect URI.
+4. In Google's OAuth 2.0 Playground, enable **Use your own OAuth credentials**, enter that client ID and secret, select the `https://www.googleapis.com/auth/gmail.send` scope, use offline access, and authorize the sender account. Exchange the code and copy the refresh token.
+5. In Render, set `EMAIL_PROVIDER=gmail_api`, `EMAIL_FROM` to the authorized Gmail mailbox or a configured send-as alias, plus `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REFRESH_TOKEN`.
+6. Redeploy and test an email-code request. The API logs detailed provider errors in Render while returning a generic delivery error to the browser.
+
+Do not leave an external OAuth consent app in **Testing** for long-term use: Google may expire refresh tokens after seven days for Gmail scopes. For ongoing production use, move the consent app to production and complete any Google verification required for the sensitive Gmail send scope. Keep OAuth credentials and the refresh token only in Render's backend environment settings.
 
 ### Model storage and persistence
 

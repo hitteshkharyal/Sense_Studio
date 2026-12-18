@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import smtplib
@@ -18,9 +19,11 @@ from sqlalchemy import DateTime, Integer, String, UniqueConstraint, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from .email_delivery import EmailDeliveryError, send_via_gmail_api
 from .main import Base, User, db_session
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
+logger = logging.getLogger(__name__)
 SECRET = os.getenv("JWT_SECRET", "local-development-secret-change-before-deploy")
 if os.getenv("ENVIRONMENT") == "production" and SECRET == "local-development-secret-change-before-deploy":
     raise RuntimeError("Set JWT_SECRET in production")
@@ -40,6 +43,13 @@ SMTP_USER = os.getenv("SMTP_USER", "").strip()
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").strip().replace(" ", "")
 SMTP_FROM = os.getenv("SMTP_FROM", "").strip() or SMTP_USER
 SMTP_USE_TLS = os.getenv("SMTP_USE_TLS", "true").strip().casefold() in {"1", "true", "yes"}
+EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "smtp").strip().lower()
+EMAIL_FROM = os.getenv("EMAIL_FROM", SMTP_FROM).strip() or SMTP_USER
+GMAIL_CLIENT_ID = os.getenv("GMAIL_CLIENT_ID", "").strip()
+GMAIL_CLIENT_SECRET = os.getenv("GMAIL_CLIENT_SECRET", "").strip()
+GMAIL_REFRESH_TOKEN = os.getenv("GMAIL_REFRESH_TOKEN", "").strip()
+if EMAIL_PROVIDER not in {"smtp", "gmail_api"}:
+    raise RuntimeError("EMAIL_PROVIDER must be 'smtp' or 'gmail_api'")
 OTP_TTL = timedelta(minutes=10)
 OTP_SEND_WINDOW = timedelta(hours=1)
 OTP_SEND_LIMIT = 3
@@ -139,8 +149,14 @@ def require_superadmin(user: User = Depends(require_user)) -> User:
 
 
 def ensure_mail_configured() -> None:
-    if not SMTP_HOST or not SMTP_FROM:
+    if not EMAIL_FROM:
         raise HTTPException(503, "Email delivery is not configured on the server")
+    if EMAIL_PROVIDER == "gmail_api":
+        if not GMAIL_CLIENT_ID or not GMAIL_CLIENT_SECRET or not GMAIL_REFRESH_TOKEN:
+            raise HTTPException(503, "Gmail API OAuth credentials are not configured")
+        return
+    if not SMTP_HOST:
+        raise HTTPException(503, "SMTP email delivery is not configured on the server")
     if SMTP_USER and not smtp_password():
         raise HTTPException(503, "SMTP_PASSWORD is missing; configure the Gmail app password")
 
@@ -161,7 +177,7 @@ def send_otp_email(email: str, purpose: str, code: str) -> None:
         if purpose == "registration"
         else "Your Sense Studio password reset code"
     )
-    message["From"] = SMTP_FROM
+    message["From"] = EMAIL_FROM
     message["To"] = email
     message.set_content(
         f"Your Sense Studio one-time code is {code}.\n\n"
@@ -170,7 +186,14 @@ def send_otp_email(email: str, purpose: str, code: str) -> None:
     )
 
     try:
-        if SMTP_PORT == 465:
+        if EMAIL_PROVIDER == "gmail_api":
+            send_via_gmail_api(
+                message,
+                GMAIL_CLIENT_ID,
+                GMAIL_CLIENT_SECRET,
+                GMAIL_REFRESH_TOKEN,
+            )
+        elif SMTP_PORT == 465:
             with smtplib.SMTP_SSL(
                 SMTP_HOST, SMTP_PORT, timeout=10, context=ssl.create_default_context()
             ) as server:
@@ -184,7 +207,8 @@ def send_otp_email(email: str, purpose: str, code: str) -> None:
                 if SMTP_USER:
                     server.login(SMTP_USER, smtp_password())
                 server.send_message(message)
-    except (OSError, smtplib.SMTPException) as error:
+    except (OSError, smtplib.SMTPException, EmailDeliveryError) as error:
+        logger.exception("OTP email delivery failed using provider %s", EMAIL_PROVIDER)
         raise HTTPException(503, "Could not deliver the email code") from error
 
 

@@ -64,13 +64,14 @@ The backend requires PostgreSQL; SQLite is not supported. Get the database conne
 from Supabase Project Settings → Database. Use the session pooler URI if your network does
 not support direct IPv6 connections, and keep `sslmode=require`.
 
-Configure `SUPERADMIN_EMAIL` to the administrator’s registered email address. Configure
-`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM` for email delivery;
-registration and password reset codes cannot be issued until SMTP is configured. Keep SMTP
-credentials and `OTP_SECRET` only in backend environment settings. For Gmail, use
+Configure `SUPERADMIN_EMAIL` to the administrator’s registered email address. For local
+development, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and
+`SMTP_FROM`; registration and password reset codes cannot be issued until email delivery is
+configured. Keep SMTP credentials and `OTP_SECRET` only in backend environment settings. For Gmail, use
 `smtp.gmail.com:587`, enable 2-Step Verification, and create a Google App Password for
-`SMTP_PASSWORD`; do not use or share the account's normal password. Existing accounts remain
-usable; new accounts are created only after email-code verification.
+`SMTP_PASSWORD`; do not use or share the account's normal password. Render Free blocks outbound
+SMTP, so production uses the Gmail API over HTTPS instead; see the Render deployment steps.
+Existing accounts remain usable; new accounts are created only after email-code verification.
 
 Verification codes are random six-digit values, valid for 10 minutes and limited to three
 sends per email and purpose per hour. Only a keyed HMAC digest is stored for verification,
@@ -105,10 +106,20 @@ The root `render.yaml` is the Render Blueprint for the FastAPI web service.
 1. In Render, create a Blueprint instance from this repository.
 2. Provide `DATABASE_URL` using a PostgreSQL connection URI (for example, the Supabase session pooler URI).
 3. Set `JWT_SECRET` to a long, random secret (at least 32 random bytes is a good baseline).
-4. Set a separate random `OTP_SECRET` and the Gmail `SMTP_PASSWORD` app password in Render's environment settings. The Blueprint already specifies the sender/admin address and Gmail SMTP host.
+4. Set a separate random `OTP_SECRET` and configure the Gmail API OAuth credentials listed in `render.yaml`. Render Free blocks outbound SMTP ports 465 and 587, so Gmail SMTP/App Passwords will not work there.
 5. Set `CORS_ORIGINS` to the exact Netlify origin, such as `https://your-site.netlify.app`. For a custom domain, include that exact origin too.
 6. Keep `ENVIRONMENT=production`. The Blueprint configures Supabase Storage for model files, so a Render persistent disk is not required.
 7. After the service is live, set Netlify's `VITE_API_URL` to the Render service URL and redeploy the frontend.
+
+### Configure Gmail API email on Render Free
+
+1. In Google Cloud Console, create a project and enable the Gmail API.
+2. Configure the OAuth consent screen and add the Gmail sender account as a test user while testing. Create a **Web application** OAuth client and add `https://developers.google.com/oauthplayground` as an authorized redirect URI.
+3. Use Google's OAuth 2.0 Playground with your own OAuth credentials and the `https://www.googleapis.com/auth/gmail.send` scope to authorize the sender account and obtain a refresh token. Set offline access and request consent so Google returns a refresh token.
+4. In Render, set `EMAIL_PROVIDER=gmail_api`, `EMAIL_FROM` to the authorized Gmail account (or one of its configured send-as aliases), and set `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REFRESH_TOKEN`.
+5. Redeploy and test a password reset. Check the Render logs if delivery fails; the backend logs the Google API error while returning a generic message to the browser.
+
+For ongoing production use, do not leave an external OAuth consent app in **Testing**: Google may expire its refresh tokens after seven days for Gmail scopes. Move the consent app to production and complete any Google verification required for the sensitive Gmail send scope. Keep OAuth credentials and the refresh token only in Render's backend environment settings.
 
 ### How model storage works in production
 
