@@ -476,18 +476,21 @@ STORAGE_DIR=./storage</code></pre>
         <h2>10. Deployment</h2>
         <h3>Netlify frontend</h3>
         <ol class="steps">
-          <li>Import the repository into Netlify.</li>
-          <li>Set <code>VITE_API_URL</code> to the public HTTPS Render API URL.</li>
-          <li>Deploy; <code>netlify.toml</code> configures the frontend build and SPA fallback.</li>
+          <li>Import the repository into Netlify. The root <code>netlify.toml</code> sets <code>frontend</code> as the base, builds with <code>npm install &amp;&amp; npm run build</code>, and publishes <code>dist</code>.</li>
+          <li>Set <code>VITE_API_URL</code> to the public HTTPS Render API URL, with no trailing slash. It is embedded at build time, so redeploy after changing it.</li>
+          <li>Deploy; <code>frontend/public/_redirects</code> provides the SPA fallback. Netlify hosts the static frontend, not the API or model files.</li>
         </ol>
         <h3>Render backend</h3>
         <ol class="steps">
-          <li>Create a Blueprint from <code>render.yaml</code>.</li>
-          <li>Configure PostgreSQL, JWT, OTP, SMTP, CORS, and persistent storage variables.</li>
-          <li>Set <code>CORS_ORIGINS</code> to the exact Netlify origin.</li>
-          <li>Set <code>STORAGE_DIR=/var/data</code> and mount persistent storage.</li>
-          <li>Redeploy the frontend after setting the final API URL.</li>
+          <li>Create a Blueprint from the repository's root <code>render.yaml</code>.</li>
+          <li>Set PostgreSQL <code>DATABASE_URL</code>, separate random <code>JWT_SECRET</code> and <code>OTP_SECRET</code>, and the SMTP app password in Render environment settings.</li>
+          <li>Set <code>CORS_ORIGINS</code> to the exact Netlify origin, including any custom domain.</li>
+          <li>Keep <code>ENVIRONMENT=production</code> and <code>STORAGE_DIR=/var/data</code>. Use a Render plan that supports persistent disks; this Blueprint mounts a 1 GB disk at <code>/var/data</code>.</li>
+          <li>After the API is live, set Netlify's <code>VITE_API_URL</code> to the Render URL and redeploy.</li>
         </ol>
+        <h3>How model storage works</h3>
+        <p>The backend creates a <code>models</code> subdirectory under <code>STORAGE_DIR</code> and saves trained <code>.joblib</code> files there. If unset, it defaults to <code>./storage</code>, relative to the backend process; this local-development path is not durable on a cloud service's ephemeral filesystem.</p>
+        <p>With the Blueprint configuration, model files go to <code>/var/data/models</code> on Render's mounted persistent disk. PostgreSQL stores model metadata and artifact paths, not the model file contents. The disk persists across restarts and deploys while attached, but is not a backup and is attached to one instance, not shared across horizontally scaled instances. Back up PostgreSQL and the disk separately, monitor its 1 GB capacity, and move artifacts to shared/object storage before scaling the API horizontally.</p>
       </section>
 
       <section id="testing">

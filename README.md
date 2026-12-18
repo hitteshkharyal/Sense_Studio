@@ -95,7 +95,7 @@ A combined variable reference is available in the repository root as `example.en
 
 1. Import the GitHub repository into Netlify.
 2. Keep the root `netlify.toml`; it configures `frontend` as the base directory, `npm install && npm run build` as the build command and `dist` as the publish directory.
-3. Set the Netlify environment variable `VITE_API_URL` to the public HTTPS origin of the Render API, for example `https://sense-studio-api.onrender.com` (no trailing slash).
+3. Set the Netlify environment variable `VITE_API_URL` to the public HTTPS origin of the Render API, for example `https://sense-studio-api.onrender.com` (no trailing slash). This is a build-time frontend setting, so redeploy after changing it.
 4. Deploy. The `frontend/public/_redirects` file provides the SPA fallback for client-side routes.
 
 ## Render deployment
@@ -107,8 +107,16 @@ The root `render.yaml` is the Render Blueprint for the FastAPI web service.
 3. Set `JWT_SECRET` to a long, random secret (at least 32 random bytes is a good baseline).
 4. Set a separate random `OTP_SECRET` and the Gmail `SMTP_PASSWORD` app password in Render's environment settings. The Blueprint already specifies the sender/admin address and Gmail SMTP host.
 5. Set `CORS_ORIGINS` to the exact Netlify origin, such as `https://your-site.netlify.app`. For a custom domain, include that exact origin too.
-6. Keep `ENVIRONMENT=production` and `STORAGE_DIR=/var/data`. The Blueprint mounts persistent storage at `/var/data`; confirm the selected Render plan supports persistent disks.
+6. Keep `ENVIRONMENT=production` and `STORAGE_DIR=/var/data`. The Blueprint mounts a 1 GB persistent disk at `/var/data`; use a Render plan that supports persistent disks.
 7. After the service is live, set Netlify's `VITE_API_URL` to the Render service URL and redeploy the frontend.
+
+### How model storage works in production
+
+The backend defaults to `STORAGE_DIR=./storage` for local development. It creates a `models` subdirectory there and saves trained `.joblib` files in it. The database stores each model's metadata and the path to its artifact; the model files themselves are not stored in PostgreSQL or Netlify.
+
+In the Render Blueprint, `STORAGE_DIR=/var/data` and a persistent disk is mounted at `/var/data`, so model files are written to `/var/data/models`. The disk keeps those files across service restarts and deploys while the disk remains attached. Do not rely on the default `./storage` path in cloud hosting: a normal service filesystem is ephemeral and files there can disappear during a restart or deploy.
+
+Render persistent disks are attached to a single service instance and are not a shared filesystem for horizontally scaled instances. Keep this deployment at one instance unless model artifacts are moved to shared/object storage and the app is adapted to use it. The disk is also separate from database backups; back up both PostgreSQL and the disk, and monitor disk usage. If an artifact is lost, its database record will remain but inference/export cannot load the file; retrain the model after restoring persistent storage.
 
 Do not commit real `.env` files, database URLs, JWT secrets or credentials. Use Render/Netlify dashboard environment settings for production values.
 
