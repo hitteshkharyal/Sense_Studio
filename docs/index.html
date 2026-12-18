@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sense Studio - Complete Project Documentation</title>
+  <meta name="description" content="Setup, usage, architecture, deployment, API, and troubleshooting guide for Sense Studio.">
+  <style>
+    :root {
+      --navy: #101427;
+      --panel: #171c31;
+      --panel-2: #1d2340;
+      --text: #f7f8ff;
+      --muted: #adb4cf;
+      --purple: #8d83ff;
+      --cyan: #64d8ec;
+      --green: #73d7ad;
+      --line: rgba(255,255,255,.10);
+      --code: #0a0d18;
+      --shadow: 0 24px 60px rgba(3,6,20,.28);
+    }
+    [data-theme="light"] {
+      --navy: #f4f6fc;
+      --panel: #ffffff;
+      --panel-2: #eef1fb;
+      --text: #171a2d;
+      --muted: #616987;
+      --line: rgba(23,26,45,.12);
+      --code: #15182a;
+      --shadow: 0 24px 60px rgba(30,38,80,.10);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: Inter, "Segoe UI", Arial, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 85% 5%, rgba(141,131,255,.13), transparent 24rem),
+        var(--navy);
+      line-height: 1.65;
+    }
+    a { color: var(--purple); }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      height: 68px;
+      display: flex;
+      align-items: center;
+      border-bottom: 1px solid var(--line);
+      background: color-mix(in srgb, var(--navy) 88%, transparent);
+      backdrop-filter: blur(14px);
+    }
+    .topbar-inner {
+      width: min(1180px, calc(100% - 40px));
+      margin: auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 800;
+      letter-spacing: -.02em;
+    }
+    .brand span { color: var(--purple); }
+    .top-actions { display: flex; gap: 8px; }
+    button, .button {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+      color: var(--text);
+      padding: 9px 12px;
+      cursor: pointer;
+      text-decoration: none;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .layout {
+      width: min(1180px, calc(100% - 40px));
+      margin: 28px auto 80px;
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 28px;
+    }
+    nav {
+      position: sticky;
+      top: 96px;
+      align-self: start;
+      max-height: calc(100vh - 124px);
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--panel);
+      padding: 14px;
+    }
+    nav strong {
+      display: block;
+      padding: 8px 10px;
+      font-size: 12px;
+      letter-spacing: .12em;
+      color: var(--muted);
+    }
+    nav a {
+      display: block;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 14px;
+      padding: 7px 10px;
+      border-radius: 8px;
+    }
+    nav a:hover { color: var(--text); background: var(--panel-2); }
+    main { min-width: 0; }
+    .hero {
+      min-height: 300px;
+      display: flex;
+      align-items: flex-end;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      padding: 48px;
+      background:
+        linear-gradient(135deg, rgba(141,131,255,.18), transparent 62%),
+        var(--panel);
+      box-shadow: var(--shadow);
+    }
+    .eyebrow {
+      color: var(--purple);
+      text-transform: uppercase;
+      letter-spacing: .16em;
+      font-size: 12px;
+      font-weight: 800;
+    }
+    h1, h2, h3 { line-height: 1.15; }
+    h1 { max-width: 740px; margin: 12px 0 14px; font-size: clamp(42px, 7vw, 76px); letter-spacing: -.055em; }
+    h2 { margin-top: 58px; font-size: clamp(28px, 4vw, 40px); letter-spacing: -.035em; }
+    h3 { margin-top: 28px; font-size: 20px; }
+    .hero p { max-width: 660px; margin: 0; color: var(--muted); font-size: 18px; }
+    section {
+      padding: 2px 0 0;
+      scroll-margin-top: 92px;
+    }
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-top: 18px;
+    }
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--panel);
+      padding: 18px;
+    }
+    .card b { display: block; margin-bottom: 5px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .steps {
+      counter-reset: item;
+      list-style: none;
+      padding: 0;
+      display: grid;
+      gap: 10px;
+    }
+    .steps li {
+      position: relative;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--panel);
+      padding: 14px 16px 14px 58px;
+    }
+    .steps li::before {
+      counter-increment: item;
+      content: counter(item, decimal-leading-zero);
+      position: absolute;
+      left: 16px;
+      top: 15px;
+      color: var(--purple);
+      font-weight: 800;
+    }
+    figure {
+      margin: 20px 0;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      overflow: hidden;
+      background: var(--panel);
+      box-shadow: var(--shadow);
+    }
+    figure img { width: 100%; display: block; }
+    figcaption {
+      padding: 10px 14px;
+      color: var(--muted);
+      font-size: 13px;
+      border-top: 1px solid var(--line);
+    }
+    pre {
+      overflow: auto;
+      border-radius: 12px;
+      background: var(--code);
+      color: #e7ebff;
+      padding: 18px;
+      border: 1px solid rgba(255,255,255,.08);
+    }
+    code { font-family: Consolas, "Courier New", monospace; }
+    p code, li code {
+      background: var(--panel-2);
+      border-radius: 5px;
+      padding: 2px 6px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--purple); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+    tr:last-child td { border-bottom: 0; }
+    .warning {
+      border-left: 4px solid var(--purple);
+      background: var(--panel);
+      border-radius: 0 12px 12px 0;
+      padding: 14px 16px;
+      color: var(--muted);
+    }
+    .footer {
+      margin-top: 60px;
+      padding: 24px 0;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      text-align: center;
+    }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+      nav { display: none; }
+      .card-grid { grid-template-columns: repeat(2, 1fr); }
+      .hero { padding: 34px 26px; }
+    }
+    @media (max-width: 520px) {
+      .topbar-inner, .layout { width: min(100% - 24px, 1180px); }
+      .top-actions .outline-label { display: none; }
+      .card-grid { grid-template-columns: 1fr; }
+      h1 { font-size: 44px; }
+      table { display: block; overflow-x: auto; }
+    }
+    @media print {
+      .topbar, nav, .top-actions { display: none; }
+      .layout { display: block; width: 100%; margin: 0; }
+      body { background: white; color: #111; }
+      .hero, .card, .steps li, table, figure, .warning { box-shadow: none; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#overview">Sense.<span>STUDIO</span></a>
+      <div class="top-actions">
+        <button id="theme" type="button" aria-label="Switch theme">Light mode</button>
+        <button type="button" onclick="window.print()">Print / Save PDF</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav aria-label="Documentation navigation">
+      <strong>CONTENTS</strong>
+      <a href="#overview">Overview</a>
+      <a href="#how-built">How it was built</a>
+      <a href="#screenshots">Screenshots</a>
+      <a href="#setup">Local setup</a>
+      <a href="#account">Accounts</a>
+      <a href="#projects">Using projects</a>
+      <a href="#live-tools">Live tools</a>
+      <a href="#api">API overview</a>
+      <a href="#database">Database</a>
+      <a href="#deployment">Deployment</a>
+      <a href="#testing">Testing</a>
+      <a href="#troubleshooting">Troubleshooting</a>
+      <a href="#security">Security</a>
+    </nav>
+
+    <main>
+      <header class="hero">
+        <div>
+          <div class="eyebrow">Complete project guide</div>
+          <h1>Build. Train. Make sense.</h1>
+          <p>Architecture, setup, screenshots, workflows, deployment, API details, testing, and troubleshooting for Sense Studio.</p>
+        </div>
+      </header>
+
+      <section id="overview">
+        <h2>1. Project overview</h2>
+        <p>Sense Studio is a private no-code machine-learning workspace. Signed-in users create image, audio, pose, and text projects, collect training examples, train baseline classifiers, test predictions, and export model files.</p>
+        <div class="card-grid">
+          <article class="card"><b>Image Studio</b><p>32 x 32 grayscale feature vectors.</p></article>
+          <article class="card"><b>Audio Studio</b><p>MFCC summary features.</p></article>
+          <article class="card"><b>Pose Studio</b><p>MediaPipe browser landmarks.</p></article>
+          <article class="card"><b>Text Studio</b><p>TF-IDF and scikit-learn classifiers.</p></article>
+        </div>
+        <p>The workspace also provides browser-local YOLOX object detection, person detection, crowd counting, visitor analytics, and voice greeting.</p>
+      </section>
+
+      <section id="how-built">
+        <h2>2. How the project was prepared</h2>
+        <ol class="steps">
+          <li><b>Create the frontend.</b> Build the React, TypeScript, and Vite dashboard and responsive interface.</li>
+          <li><b>Create the backend.</b> Implement FastAPI routes, PostgreSQL models, JWT authentication, and project ownership.</li>
+          <li><b>Add account security.</b> Add Argon2 passwords, email OTP verification, password reset, and super-admin controls.</li>
+          <li><b>Build training studios.</b> Add text, image, audio, and pose sample collection and scikit-learn training.</li>
+          <li><b>Add local AI tools.</b> Integrate MediaPipe, ONNX Runtime Web, YOLOX-nano, and browser speech synthesis.</li>
+          <li><b>Add analytics and export.</b> Persist visitor totals locally and allow CSV/model export.</li>
+          <li><b>Configure deployment.</b> Prepare Render, Netlify, environment variables, and persistent storage.</li>
+        </ol>
+
+        <h3>Technology stack</h3>
+        <table>
+          <thead><tr><th>Area</th><th>Technology</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td>Frontend</td><td>React, TypeScript, Vite</td><td>Dashboard and studios</td></tr>
+            <tr><td>Backend</td><td>Python, FastAPI</td><td>REST API and authentication</td></tr>
+            <tr><td>Database</td><td>PostgreSQL, SQLAlchemy</td><td>Accounts, projects, samples, models</td></tr>
+            <tr><td>Machine learning</td><td>scikit-learn, Pillow, Librosa</td><td>Features and baseline classifiers</td></tr>
+            <tr><td>Browser AI</td><td>MediaPipe, ONNX Runtime Web</td><td>Pose and object detection</td></tr>
+            <tr><td>Deployment</td><td>Render, Netlify</td><td>API and frontend hosting</td></tr>
+          </tbody>
+        </table>
+
+        <h3>Architecture</h3>
+        <pre><code>Browser / React
+  -- HTTPS / REST + Bearer JWT -->
+FastAPI
+  |-- Authentication and OTP
+  |-- Project ownership checks
+  |-- Text, image, audio, and pose training
+  |-- Model export
+  v
+PostgreSQL + Persistent model storage
+
+Browser-only:
+Camera / image -> ONNX Runtime Web -> YOLOX-nano
+Camera -> MediaPipe Pose Landmarker
+Text -> SpeechSynthesis API -> installed voice</code></pre>
+      </section>
+
+      <section id="screenshots">
+        <h2>3. Application screenshots</h2>
+        <figure>
+          <img src="screenshots/01-overview.png" alt="Sense Studio public landing page">
+          <figcaption>Public landing page: introduction, theme control, sign-in, and account creation.</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/01-create-account.png" alt="Sense Studio account creation dialog">
+          <figcaption>Account creation dialog with name, email, password, and verification workflow.</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/02-swagger-api.png" alt="FastAPI Swagger API documentation">
+          <figcaption>Interactive Swagger API documentation at <code>/docs</code>.</figcaption>
+        </figure>
+      </section>
+
+      <section id="setup">
+        <h2>4. Local setup</h2>
+        <h3>Requirements</h3>
+        <ul>
+          <li>Python 3.11 or newer</li>
+          <li>Node.js 20 or newer</li>
+          <li>PostgreSQL database, such as Supabase</li>
+          <li>SMTP account for registration and password reset codes</li>
+          <li>Modern browser</li>
+        </ul>
+
+        <h3>Start the backend</h3>
+        <pre><code>cd E:\Sense_Studio\backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8001</code></pre>
+        <p>Open <code>http://127.0.0.1:8001/docs</code>.</p>
+
+        <h3>Start the frontend</h3>
+        <pre><code>cd E:\Sense_Studio\frontend
+npm install
+Copy-Item .env.example .env
+npm run dev</code></pre>
+        <p>Set <code>VITE_API_URL=http://127.0.0.1:8001</code> and open <code>http://127.0.0.1:5173</code>.</p>
+
+        <h3>Required backend variables</h3>
+        <pre><code>DATABASE_URL=postgresql+psycopg://...
+JWT_SECRET=&lt;long-random-secret&gt;
+OTP_SECRET=&lt;separate-random-secret&gt;
+SUPERADMIN_EMAIL=&lt;admin-email&gt;
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=&lt;smtp-account&gt;
+SMTP_PASSWORD=&lt;app-password&gt;
+SMTP_FROM=&lt;verified-sender&gt;
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+STORAGE_DIR=./storage</code></pre>
+      </section>
+
+      <section id="account">
+        <h2>5. Account workflows</h2>
+        <h3>Registration</h3>
+        <ol class="steps">
+          <li>Select <b>Create account</b>.</li>
+          <li>Enter name, email, and a password of at least 10 characters.</li>
+          <li>Select <b>Email me a verification code</b>.</li>
+          <li>Enter the six-digit emailed code.</li>
+          <li>After verification, the app signs in to the new workspace.</li>
+        </ol>
+        <h3>Login and password reset</h3>
+        <p>Sign in with the registered email and password. For password reset, select <b>Forgot password</b>, request an email code, enter the code, and choose a new password.</p>
+      </section>
+
+      <section id="projects">
+        <h2>6. Creating and using projects</h2>
+        <ol class="steps">
+          <li>Sign in and open <b>My projects</b>.</li>
+          <li>Select <b>New project</b>.</li>
+          <li>Enter a project name and optional description.</li>
+          <li>Choose Image, Audio, Pose, or Text Studio.</li>
+          <li>Collect examples, train a model, test it, and export it if needed.</li>
+        </ol>
+        <h3>Text</h3>
+        <p>Add at least two classes with at least two examples per class. Choose Logistic Regression, Naive Bayes, Linear SVM, Random Forest, or KNN. The pipeline combines TF-IDF features with the selected classifier.</p>
+        <h3>Image</h3>
+        <p>Upload JPG, PNG, or WEBP files or capture from the camera. Images become 32 x 32 grayscale vectors. A batch accepts up to 50 files, 8 MB per file, and 40 MB total.</p>
+        <h3>Audio</h3>
+        <p>Upload or record audio for at least two classes. Uploaded audio is limited to 15 MB. Audio is converted to MFCC summary features.</p>
+        <h3>Pose</h3>
+        <p>Use the camera for MediaPipe landmarks or enter a valid 99-value or 132-value landmark JSON vector. Camera and microphone access require browser permission and HTTPS or localhost.</p>
+      </section>
+
+      <section id="live-tools">
+        <h2>7. Browser-local live tools</h2>
+        <h3>Object detection</h3>
+        <p>Upload an image or start the camera. YOLOX-nano identifies supported COCO classes and draws confidence boxes. Adjust the confidence threshold or open the preview fullscreen.</p>
+        <h3>Person detection</h3>
+        <p>Filters the YOLO output to highlight only <code>person</code> detections.</p>
+        <h3>Crowd counting</h3>
+        <p>Estimate visible people, set a location, add manual visits, review hourly totals, and export to CSV. Counts are estimates and may miss occluded people.</p>
+        <h3>Voice greeter</h3>
+        <p>Set a welcome message, choose an installed browser voice, enable or disable automatic greeting, and test playback. Speech is generated locally using the browser SpeechSynthesis API.</p>
+      </section>
+
+      <section id="api">
+        <h2>8. API overview</h2>
+        <p>All project routes require <code>Authorization: Bearer &lt;JWT&gt;</code>.</p>
+        <table>
+          <thead><tr><th>Route group</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>/api/auth/*</code></td><td>Login, registration OTP, password reset, current user</td></tr>
+            <tr><td><code>/api/admin/*</code></td><td>Super-admin account management</td></tr>
+            <tr><td><code>/api/projects</code></td><td>Create and list owned projects</td></tr>
+            <tr><td><code>/api/projects/{id}/classes</code></td><td>Add and list project classes</td></tr>
+            <tr><td><code>/api/projects/{id}/train</code></td><td>Train an NLP model</td></tr>
+            <tr><td><code>/api/projects/{id}/predict</code></td><td>Predict text labels</td></tr>
+            <tr><td><code>/api/projects/{id}/train-multimodal</code></td><td>Train image, audio, or pose models</td></tr>
+            <tr><td><code>/api/projects/{id}/predict-upload</code></td><td>Predict image or audio uploads</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="database">
+        <h2>9. Database ownership</h2>
+        <p>Every project has a non-null <code>owner_id</code>. Project reads, updates, deletes, sample collection, training, model access, and predictions verify ownership. A different account receives HTTP 404 for an unowned project.</p>
+        <p>For an existing database, back it up and apply <code>backend/migrations/001_project_ownership.sql</code> through the project database migration process.</p>
+      </section>
+
+      <section id="deployment">
+        <h2>10. Deployment</h2>
+        <h3>Netlify frontend</h3>
+        <ol class="steps">
+          <li>Import the repository into Netlify.</li>
+          <li>Set <code>VITE_API_URL</code> to the public HTTPS Render API URL.</li>
+          <li>Deploy; <code>netlify.toml</code> configures the frontend build and SPA fallback.</li>
+        </ol>
+        <h3>Render backend</h3>
+        <ol class="steps">
+          <li>Create a Blueprint from <code>render.yaml</code>.</li>
+          <li>Configure PostgreSQL, JWT, OTP, SMTP, CORS, and persistent storage variables.</li>
+          <li>Set <code>CORS_ORIGINS</code> to the exact Netlify origin.</li>
+          <li>Set <code>STORAGE_DIR=/var/data</code> and mount persistent storage.</li>
+          <li>Redeploy the frontend after setting the final API URL.</li>
+        </ol>
+      </section>
+
+      <section id="testing">
+        <h2>11. Testing and validation</h2>
+        <pre><code>cd E:\Sense_Studio\frontend
+npm run build</code></pre>
+        <ul>
+          <li><code>GET /health</code> returns a healthy status.</li>
+          <li><code>/docs</code> loads all API route groups.</li>
+          <li>Only the project owner can read or change a project.</li>
+          <li>Text training requires at least two classes and two samples per class.</li>
+          <li>Image, audio, and pose limits reject invalid files and vectors.</li>
+          <li>Model export downloads a <code>.joblib</code> file.</li>
+          <li>Camera tools work on HTTPS or localhost.</li>
+        </ul>
+      </section>
+
+      <section id="troubleshooting">
+        <h2>12. Troubleshooting</h2>
+        <table>
+          <thead><tr><th>Problem</th><th>Fix</th></tr></thead>
+          <tbody>
+            <tr><td>DATABASE_URL is required</td><td>Create <code>backend/.env</code> and set PostgreSQL URL</td></tr>
+            <tr><td>CORS error</td><td>Add the exact frontend origin to <code>CORS_ORIGINS</code></td></tr>
+            <tr><td>OTP email not sent</td><td>Configure all SMTP variables and app password</td></tr>
+            <tr><td>Camera blocked</td><td>Allow permission and use HTTPS or localhost</td></tr>
+            <tr><td>YOLO model cannot load</td><td>Check internet access to Hugging Face</td></tr>
+            <tr><td>Model artifact missing</td><td>Configure persistent storage and retrain</td></tr>
+            <tr><td>Unexpected project 404</td><td>Confirm the project belongs to the signed-in account</td></tr>
+            <tr><td>Frontend cannot reach API</td><td>Check <code>VITE_API_URL</code> and restart Vite</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="security">
+        <h2>13. Security and limitations</h2>
+        <div class="warning">
+          Keep secrets outside source control, use HTTPS, back up PostgreSQL and model storage, and add stronger upload scanning, monitoring, backups, and shared rate limiting before public operation.
+        </div>
+        <ul>
+          <li>Only load model exports from trusted sources.</li>
+          <li>The in-memory limiter is local to each backend process.</li>
+          <li>Project sharing and collaborator roles are not implemented.</li>
+          <li>These are baseline classifiers, not full Teachable Machine parity.</li>
+          <li>Crowd counts are estimates and may miss occluded people.</li>
+        </ul>
+      </section>
+
+      <footer class="footer">Sense Studio - Complete Project Documentation</footer>
+    </main>
+  </div>
+
+  <script>
+    const button = document.getElementById("theme");
+    const saved = localStorage.getItem("sense_docs_theme");
+    if (saved === "light") document.documentElement.dataset.theme = "light";
+    button.textContent = document.documentElement.dataset.theme === "light" ? "Dark mode" : "Light mode";
+    button.addEventListener("click", () => {
+      const theme = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+      if (theme === "light") document.documentElement.dataset.theme = "light";
+      else delete document.documentElement.dataset.theme;
+      localStorage.setItem("sense_docs_theme", theme);
+      button.textContent = theme === "light" ? "Dark mode" : "Light mode";
+    });
+  </script>
+</body>
+</html>
